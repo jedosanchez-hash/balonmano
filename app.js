@@ -416,6 +416,33 @@ async function openTorneoForm(existing) {
 
 // ---------- equipos ----------
 
+// Agrupa una lista de registros (con paisId) por país, en orden alfabético
+// de país; los que no tengan país quedan en un grupo "Sin país" al final.
+// Usado para presentar Equipos y Jugadores como listas de dos niveles.
+function groupByPais(items, paisesMap) {
+  const groups = new Map();
+  for (const item of items) {
+    const pais = paisesMap.get(item.paisId);
+    const key = pais ? pais.id : '__sin_pais__';
+    if (!groups.has(key)) groups.set(key, { nombre: pais ? pais.nombre : 'Sin país', items: [] });
+    groups.get(key).items.push(item);
+  }
+  const sinPais = groups.get('__sin_pais__');
+  groups.delete('__sin_pais__');
+  const ordered = [...groups.values()].sort((a, b) => a.nombre.localeCompare(b.nombre));
+  if (sinPais) ordered.push(sinPais);
+  return ordered;
+}
+
+function groupedListHtml(items, paisesMap, rowFn) {
+  const groups = groupByPais(items, paisesMap);
+  return groups.map((g) => `
+    <div class="group-block">
+      <h4 class="group-title">${escapeHtml(g.nombre)}</h4>
+      <div class="list">${g.items.map(rowFn).join('')}</div>
+    </div>`).join('');
+}
+
 async function renderEquipos() {
   const view = document.getElementById('view-equipos');
   if (state.convocatoriaEquipoId) {
@@ -440,7 +467,7 @@ async function renderEquipos() {
   if (!equipos.length) {
     html += '<div class="empty-state">Todavía no hay equipos. Usa el botón + para crear el primero.</div>';
   } else {
-    html += `<div class="list">${equipos.map((e) => equipoRowHtml(e, paisesMap.get(e.paisId), torneoId, inscritos.has(e.id))).join('')}</div>`;
+    html += groupedListHtml(equipos, paisesMap, (e) => equipoRowHtml(e, torneoId, inscritos.has(e.id)));
   }
   view.innerHTML = html;
   view.querySelectorAll('[data-action]').forEach((btn) => {
@@ -448,7 +475,7 @@ async function renderEquipos() {
   });
 }
 
-function equipoRowHtml(e, pais, torneoId, inscrito) {
+function equipoRowHtml(e, torneoId, inscrito) {
   let middleBtn = '';
   if (torneoId) {
     middleBtn = inscrito
@@ -459,7 +486,7 @@ function equipoRowHtml(e, pais, torneoId, inscrito) {
     <div class="row">
       <div class="row-main">
         <div class="row-title">${escapeHtml(e.nombre)}</div>
-        <div class="row-sub">${pais ? escapeHtml(pais.nombre) : 'Sin país'}${e.ciudad ? ' · ' + escapeHtml(e.ciudad) : ''} · ${generoLabel(e.genero)} · <span class="pill ${estadoSimplePillClass(e.estado)}">${estadoSimpleLabel(e.estado)}</span></div>
+        <div class="row-sub">${e.ciudad ? escapeHtml(e.ciudad) + ' · ' : ''}${generoLabel(e.genero)} · <span class="pill ${estadoSimplePillClass(e.estado)}">${estadoSimpleLabel(e.estado)}</span></div>
       </div>
       ${middleBtn}
       <button class="btn icon" data-action="editar" data-id="${e.id}" title="Editar">✎</button>
@@ -638,18 +665,15 @@ async function renderJugadores() {
     view.innerHTML = '<div class="empty-state">Todavía no hay jugadores. Usa el botón + para crear el primero.</div>';
     return;
   }
-  view.innerHTML = `<div class="list">${jugadores.map((j) => {
-    const pais = paisesMap.get(j.paisId);
-    return `
+  view.innerHTML = groupedListHtml(jugadores, paisesMap, (j) => `
     <div class="row">
       <div class="row-main">
         <div class="row-title">${escapeHtml(j.nombre)} ${escapeHtml(j.apellido)}</div>
-        <div class="row-sub">${pais ? escapeHtml(pais.nombre) : 'Sin país'} · ${generoLabel(j.genero)} · <span class="pill ${estadoSimplePillClass(j.estado)}">${estadoSimpleLabel(j.estado)}</span></div>
+        <div class="row-sub">${generoLabel(j.genero)} · <span class="pill ${estadoSimplePillClass(j.estado)}">${estadoSimpleLabel(j.estado)}</span></div>
       </div>
       <button class="btn icon" data-action="editar" data-id="${j.id}" title="Editar">✎</button>
       <button class="btn icon danger" data-action="eliminar" data-id="${j.id}" title="Eliminar">🗑</button>
-    </div>`;
-  }).join('')}</div>`;
+    </div>`);
   view.querySelectorAll('[data-action]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (btn.dataset.action === 'editar') openJugadorForm(await getById('jugadores', btn.dataset.id));

@@ -271,6 +271,18 @@ main {
 #view-jugadores .row:nth-child(even) .row-sub,
 #view-lanzamientos .row:nth-child(even) .row-sub { color: #475a6e; }
 
+.group-block { display: flex; flex-direction: column; gap: 8px; }
+.group-title {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+
 .subtabs {
   display: flex;
   gap: 8px;

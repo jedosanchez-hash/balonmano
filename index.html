@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@500;600;700&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="styles.css?v=18" />
+<link rel="stylesheet" href="styles.css?v=19" />
 </head>
 <body>
 
@@ -33,21 +33,21 @@
 
 <nav class="tabs" id="tabs">
   <button data-tab="torneos" class="active">Torneos</button>
+  <button data-tab="partidos">Partidos</button>
+  <button data-tab="reportes">Reportes</button>
   <button data-tab="equipos">Equipos</button>
   <button data-tab="jugadores">Jugadores</button>
   <button data-tab="catalogos">Catálogos</button>
-  <button data-tab="partidos">Partidos</button>
-  <button data-tab="reportes">Reportes</button>
   <button data-tab="sync" hidden>Sincronizar</button>
 </nav>
 
 <main id="main">
   <section class="view" id="view-torneos"></section>
+  <section class="view" id="view-partidos" hidden></section>
+  <section class="view" id="view-reportes" hidden></section>
   <section class="view" id="view-equipos" hidden></section>
   <section class="view" id="view-jugadores" hidden></section>
   <section class="view" id="view-catalogos" hidden></section>
-  <section class="view" id="view-partidos" hidden></section>
-  <section class="view" id="view-reportes" hidden></section>
   <section class="view" id="view-sync" hidden></section>
 </main>
 
@@ -108,6 +108,6 @@
 </div>
 
 <!-- ?v=N fuerza a los navegadores a descartar la copia cacheada; subir N en cada cambio de JS/CSS -->
-<script type="module" src="app.js?v=19"></script>
+<script type="module" src="app.js?v=20"></script>
 </body>
 </html>
