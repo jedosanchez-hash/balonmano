@@ -31,6 +31,7 @@ const state = {
   convocatoriaEquipoNombre: '',
   catalogoSubTab: 'tiposTorneo',
   tablaViewMode: 'tabla',
+  collapsedGroups: new Set(),
 };
 
 let activeTab = 'torneos';
@@ -424,7 +425,7 @@ function groupByPais(items, paisesMap) {
   for (const item of items) {
     const pais = paisesMap.get(item.paisId);
     const key = pais ? pais.id : '__sin_pais__';
-    if (!groups.has(key)) groups.set(key, { nombre: pais ? pais.nombre : 'Sin país', items: [] });
+    if (!groups.has(key)) groups.set(key, { id: key, nombre: pais ? pais.nombre : 'Sin país', items: [] });
     groups.get(key).items.push(item);
   }
   const sinPais = groups.get('__sin_pais__');
@@ -434,13 +435,44 @@ function groupByPais(items, paisesMap) {
   return ordered;
 }
 
-function groupedListHtml(items, paisesMap, rowFn) {
+// Dentro de cada grupo, los inactivos van al final; cada sub-grupo conserva
+// el orden alfabético por nombre con el que ya llegó `items`.
+function splitActivoInactivo(items, estadoFn) {
+  const activos = [];
+  const inactivos = [];
+  for (const item of items) {
+    (estadoFn(item) === 'inactivo' ? inactivos : activos).push(item);
+  }
+  return [...activos, ...inactivos];
+}
+
+function groupedListHtml(items, paisesMap, rowFn, { estadoFn, collapseKeyPrefix }) {
   const groups = groupByPais(items, paisesMap);
-  return groups.map((g) => `
+  return groups.map((g) => {
+    const ordered = estadoFn ? splitActivoInactivo(g.items, estadoFn) : g.items;
+    const groupKey = `${collapseKeyPrefix}:${g.id}`;
+    const collapsed = state.collapsedGroups.has(groupKey);
+    return `
     <div class="group-block">
-      <h4 class="group-title">${escapeHtml(g.nombre)}</h4>
-      <div class="list">${g.items.map(rowFn).join('')}</div>
-    </div>`).join('');
+      <button type="button" class="group-title" data-group-toggle="${groupKey}">
+        <span class="group-caret">${collapsed ? '▸' : '▾'}</span>
+        <span>${escapeHtml(g.nombre)}</span>
+        <span class="group-count">(${ordered.length})</span>
+      </button>
+      <div class="list" ${collapsed ? 'hidden' : ''}>${ordered.map(rowFn).join('')}</div>
+    </div>`;
+  }).join('');
+}
+
+function wireGroupToggles(view) {
+  view.querySelectorAll('[data-group-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.groupToggle;
+      if (state.collapsedGroups.has(key)) state.collapsedGroups.delete(key);
+      else state.collapsedGroups.add(key);
+      render();
+    });
+  });
 }
 
 async function renderEquipos() {
@@ -467,9 +499,10 @@ async function renderEquipos() {
   if (!equipos.length) {
     html += '<div class="empty-state">Todavía no hay equipos. Usa el botón + para crear el primero.</div>';
   } else {
-    html += groupedListHtml(equipos, paisesMap, (e) => equipoRowHtml(e, torneoId, inscritos.has(e.id)));
+    html += groupedListHtml(equipos, paisesMap, (e) => equipoRowHtml(e, torneoId, inscritos.has(e.id)), { estadoFn: (e) => e.estado, collapseKeyPrefix: 'equipos' });
   }
   view.innerHTML = html;
+  wireGroupToggles(view);
   view.querySelectorAll('[data-action]').forEach((btn) => {
     btn.addEventListener('click', () => handleEquipoAction(btn.dataset.action, btn.dataset.id, linkByEquipo.get(btn.dataset.id)));
   });
@@ -673,7 +706,8 @@ async function renderJugadores() {
       </div>
       <button class="btn icon" data-action="editar" data-id="${j.id}" title="Editar">✎</button>
       <button class="btn icon danger" data-action="eliminar" data-id="${j.id}" title="Eliminar">🗑</button>
-    </div>`);
+    </div>`, { estadoFn: (j) => j.estado, collapseKeyPrefix: 'jugadores' });
+  wireGroupToggles(view);
   view.querySelectorAll('[data-action]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (btn.dataset.action === 'editar') openJugadorForm(await getById('jugadores', btn.dataset.id));
