@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@500;600;700&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="styles.css?v=15" />
+<link rel="stylesheet" href="styles.css?v=16" />
 </head>
 <body>
 
@@ -26,26 +26,32 @@
 <header class="topbar">
   <h1>🤾 Estadísticas Balonmano</h1>
   <div class="topbar-right">
-    <div class="campeonato-activo" id="campeonato-activo-indicator">Sin campeonato seleccionado</div>
+    <div class="torneo-activo" id="torneo-activo-indicator">Sin torneo seleccionado</div>
     <button type="button" class="btn icon" id="toggle-text-size" aria-pressed="false" title="Activar texto grande">Aa</button>
   </div>
 </header>
 
 <nav class="tabs" id="tabs">
-  <button data-tab="campeonatos" class="active">Campeonatos</button>
+  <button data-tab="torneos" class="active">Torneos</button>
   <button data-tab="equipos">Equipos</button>
   <button data-tab="jugadores">Jugadores</button>
+  <button data-tab="paises">Países</button>
   <button data-tab="lanzamientos">Lanzamientos</button>
+  <button data-tab="perdidas">Pérdidas</button>
+  <button data-tab="catalogos">Catálogos</button>
   <button data-tab="partidos">Partidos</button>
   <button data-tab="reportes">Reportes</button>
   <button data-tab="sync" hidden>Sincronizar</button>
 </nav>
 
 <main id="main">
-  <section class="view" id="view-campeonatos"></section>
+  <section class="view" id="view-torneos"></section>
   <section class="view" id="view-equipos" hidden></section>
   <section class="view" id="view-jugadores" hidden></section>
+  <section class="view" id="view-paises" hidden></section>
   <section class="view" id="view-lanzamientos" hidden></section>
+  <section class="view" id="view-perdidas" hidden></section>
+  <section class="view" id="view-catalogos" hidden></section>
   <section class="view" id="view-partidos" hidden></section>
   <section class="view" id="view-reportes" hidden></section>
   <section class="view" id="view-sync" hidden></section>
@@ -88,9 +94,26 @@
   </div>
 </dialog>
 
+<dialog id="dialog-lanzamientos-perdidas">
+  <h3 id="dialog-lp-title">Lanzamientos y pérdidas</h3>
+  <div class="lp-columns">
+    <div class="lp-col">
+      <h4>Lanzamientos</h4>
+      <div class="list" id="dialog-lp-lanzamientos"></div>
+    </div>
+    <div class="lp-col">
+      <h4>Pérdidas</h4>
+      <div class="list" id="dialog-lp-perdidas"></div>
+    </div>
+  </div>
+  <div class="dialog-actions">
+    <button type="button" class="btn" id="dialog-lp-cerrar">Cerrar</button>
+  </div>
+</dialog>
+
 </div>
 
 <!-- ?v=N fuerza a los navegadores a descartar la copia cacheada; subir N en cada cambio de JS/CSS -->
-<script type="module" src="app.js?v=15"></script>
+<script type="module" src="app.js?v=16"></script>
 </body>
 </html>

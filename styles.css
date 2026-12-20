@@ -108,12 +108,12 @@ button {
   font-size: 1.25rem;
 }
 
-.topbar .campeonato-activo {
+.topbar .torneo-activo {
   font-size: 0.85rem;
   color: var(--color-text-muted);
 }
 
-.topbar .campeonato-activo strong {
+.topbar .torneo-activo strong {
   color: var(--color-text);
 }
 
@@ -233,6 +233,17 @@ main {
 #view-jugadores .row:nth-child(even) .row-sub,
 #view-lanzamientos .row:nth-child(even) .row-sub { color: #475a6e; }
 
+.subtabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.subtabs .subtab.active {
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+  border-color: var(--color-primary);
+}
+
 .pill {
   display: inline-flex;
   align-items: center;
@@ -328,6 +339,29 @@ dialog::backdrop { background: rgba(0,0,0,0.45); }
 }
 #dialog-tiro-body .stat-controls:nth-of-type(odd) { background: #f6efe0; }
 #dialog-tiro-body .stat-controls:nth-of-type(even) { background: #ece0c7; }
+
+#dialog-lanzamientos-perdidas { max-width: 560px; }
+.lp-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.lp-col h4 {
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin: 0 0 8px;
+}
+.lp-col .list { gap: 6px; }
+.lp-lanz-btn { width: 100%; text-align: left; }
+.lp-perdida-row { padding: 8px 10px; flex-wrap: nowrap; }
+.lp-perdida-row .row-title { font-size: 0.85rem; }
+@media (max-width: 480px) {
+  .lp-columns { grid-template-columns: 1fr; }
+}
+
 dialog .dialog-actions {
   display: flex;
   justify-content: flex-end;

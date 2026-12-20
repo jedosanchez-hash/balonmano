@@ -12,15 +12,18 @@ import { buildExportPayload, importPayload } from './sync.js?v=4';
 import { onAuthReady, signInWithPin } from './auth.js?v=4';
 
 const POSICIONES = ['portero', 'extremo', 'lateral', 'central', 'pivote'];
+const ESTADOS_SIMPLES = [{ value: 'activo', label: 'Activo' }, { value: 'inactivo', label: 'Inactivo' }];
+const GENEROS = [{ value: 'masculino', label: 'Masculino' }, { value: 'femenino', label: 'Femenino' }];
 
 const state = {
-  campeonatoActivoId: safeLocalStorageGet('hb_campeonato_activo'),
+  torneoActivoId: safeLocalStorageGet('hb_torneo_activo'),
   partidoDetailId: null,
-  plantillaEquipoId: null,
-  plantillaEquipoNombre: '',
+  convocatoriaEquipoId: null, // id de torneoEquipos cuya convocatoria se está viendo
+  convocatoriaEquipoNombre: '',
+  catalogoSubTab: 'tiposTorneo',
 };
 
-let activeTab = 'campeonatos';
+let activeTab = 'torneos';
 
 // ---------- utilidades ----------
 
@@ -32,11 +35,11 @@ function safeLocalStorageGet(key) {
   }
 }
 
-function saveActiveCampeonato(id) {
-  state.campeonatoActivoId = id;
+function saveActiveTorneo(id) {
+  state.torneoActivoId = id;
   try {
-    if (id) localStorage.setItem('hb_campeonato_activo', id);
-    else localStorage.removeItem('hb_campeonato_activo');
+    if (id) localStorage.setItem('hb_torneo_activo', id);
+    else localStorage.removeItem('hb_torneo_activo');
   } catch (e) {
     /* best effort */
   }
@@ -97,6 +100,18 @@ function estadoLabel(estado) {
 
 function estadoPillClass(estado) {
   return { programado: 'neutral', en_curso: 'warning', finalizado: 'success' }[estado] || 'neutral';
+}
+
+function estadoSimpleLabel(estado) {
+  return estado === 'inactivo' ? 'Inactivo' : 'Activo';
+}
+
+function estadoSimplePillClass(estado) {
+  return estado === 'inactivo' ? 'neutral' : 'success';
+}
+
+function generoLabel(genero) {
+  return { masculino: 'Masculino', femenino: 'Femenino' }[genero] || 'Sin definir';
 }
 
 let toastEl = null;
@@ -225,54 +240,168 @@ function openPicker({ title, items, labelFn, onPick, emptyMessage }) {
   dialog.showModal();
 }
 
-// ---------- campeonatos ----------
+// ---------- catálogos simples (países, pérdidas, tipos/categorías de torneo) ----------
+// Fábrica de pestañas CRUD de una sola lista (nombre [+orden opcional]),
+// reutilizada por Países, Pérdidas y las dos sub-listas de Catálogos.
 
-async function renderCampeonatos() {
-  const view = document.getElementById('view-campeonatos');
-  const campeonatos = (await getAll('campeonatos')).sort((a, b) => (b.fechaInicio || 0) - (a.fechaInicio || 0));
-  if (!campeonatos.length) {
-    view.innerHTML = '<div class="empty-state">Todavía no hay campeonatos. Usa el botón + para crear el primero.</div>';
-    return;
-  }
-  view.innerHTML = `<div class="list">${campeonatos.map(campeonatoRowHtml).join('')}</div>`;
-  view.querySelectorAll('[data-action]').forEach((btn) => {
-    btn.addEventListener('click', () => handleCampeonatoAction(btn.dataset.action, btn.dataset.id));
-  });
-}
-
-function campeonatoRowHtml(c) {
-  const activo = c.id === state.campeonatoActivoId;
+function simpleCatalogRowHtml(item, withOrden) {
   return `
     <div class="row">
-      <div class="row-main">
-        <div class="row-title">${escapeHtml(c.nombre)} ${activo ? '<span class="pill success">Activo</span>' : ''}</div>
-        <div class="row-sub">${escapeHtml(c.temporada)}${c.activo ? '' : ' · <span class="pill neutral">Inactivo</span>'}</div>
-      </div>
-      <button class="btn" data-action="seleccionar" data-id="${c.id}">Usar</button>
-      <button class="btn icon" data-action="editar" data-id="${c.id}" title="Editar">✎</button>
-      <button class="btn icon danger" data-action="eliminar" data-id="${c.id}" title="Eliminar">🗑</button>
+      <div class="row-main"><div class="row-title">${escapeHtml(item.nombre)}</div></div>
+      <button class="btn icon" data-action="editar" data-id="${item.id}" title="Editar">✎</button>
+      <button class="btn icon danger" data-action="eliminar" data-id="${item.id}" title="Eliminar">🗑</button>
     </div>`;
 }
 
-async function handleCampeonatoAction(action, id) {
+async function renderSimpleCatalog(view, storeName, { emptyMessage, withOrden }) {
+  let items = await getAll(storeName);
+  items = withOrden
+    ? items.sort((a, b) => (a.orden ?? 99) - (b.orden ?? 99) || a.nombre.localeCompare(b.nombre))
+    : items.sort((a, b) => a.nombre.localeCompare(b.nombre));
+  if (!items.length) {
+    view.innerHTML = `<div class="empty-state">${escapeHtml(emptyMessage)}</div>`;
+    return;
+  }
+  view.innerHTML = `<div class="list">${items.map((i) => simpleCatalogRowHtml(i, withOrden)).join('')}</div>`;
+  view.querySelectorAll('[data-action]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (btn.dataset.action === 'editar') openSimpleCatalogForm(storeName, await getById(storeName, btn.dataset.id), withOrden);
+      else { await softDelete(storeName, btn.dataset.id); await render(); }
+    });
+  });
+}
+
+function openSimpleCatalogForm(storeName, existing, withOrden, idPrefix) {
+  const titles = {
+    paises: 'país', tiposPerdida: 'tipo de pérdida', tiposTorneo: 'tipo de torneo', categoriasTorneo: 'categoría de torneo',
+  };
+  const label = titles[storeName] || 'elemento';
+  const fields = [{ name: 'nombre', label: 'Nombre', required: true }];
+  if (withOrden) fields.push({ name: 'orden', label: 'Orden (opcional, para ordenar la lista)', type: 'number' });
+  openForm({
+    title: existing ? `Editar ${label}` : `Nuevo ${label}`,
+    fields,
+    initial: existing ? { nombre: existing.nombre, orden: existing.orden ?? '' } : {},
+    onSubmit: async (values) => {
+      if (!values.nombre.trim()) return;
+      const record = existing ? { ...existing } : { id: newId(idPrefix || 'cat_'), deleted: false };
+      record.nombre = values.nombre.trim();
+      if (withOrden) record.orden = values.orden ?? null;
+      await put(storeName, touch(record));
+      await render();
+    },
+  });
+}
+
+// ---------- países ----------
+
+async function renderPaises() {
+  await renderSimpleCatalog(document.getElementById('view-paises'), 'paises', {
+    emptyMessage: 'Todavía no hay países. Usa el botón + para crear el primero.',
+    withOrden: false,
+  });
+}
+
+// ---------- pérdidas (catálogo de tipos de pérdida) ----------
+
+async function renderPerdidas() {
+  await renderSimpleCatalog(document.getElementById('view-perdidas'), 'tiposPerdida', {
+    emptyMessage: 'Todavía no hay tipos de pérdida. Usa el botón + para crear el primero.',
+    withOrden: true,
+  });
+}
+
+// ---------- catálogos (tipos de torneo / categorías, sub-pestañas) ----------
+
+async function renderCatalogos() {
+  const view = document.getElementById('view-catalogos');
+  const subTabs = [
+    { key: 'tiposTorneo', label: 'Tipos de torneo' },
+    { key: 'categoriasTorneo', label: 'Categorías' },
+  ];
+  view.innerHTML = `
+    <div class="subtabs">
+      ${subTabs.map((t) => `<button type="button" class="btn subtab ${state.catalogoSubTab === t.key ? 'active' : ''}" data-subtab="${t.key}">${t.label}</button>`).join('')}
+    </div>
+    <div id="catalogo-sublist"></div>`;
+  view.querySelectorAll('[data-subtab]').forEach((btn) => {
+    btn.addEventListener('click', () => { state.catalogoSubTab = btn.dataset.subtab; render(); });
+  });
+  const sublist = document.getElementById('catalogo-sublist');
+  const emptyMessages = {
+    tiposTorneo: 'Todavía no hay tipos de torneo. Usa el botón + para crear el primero.',
+    categoriasTorneo: 'Todavía no hay categorías de torneo. Usa el botón + para crear la primera.',
+  };
+  await renderSimpleCatalog(sublist, state.catalogoSubTab, { emptyMessage: emptyMessages[state.catalogoSubTab], withOrden: false });
+}
+
+// ---------- torneos ----------
+
+async function renderTorneos() {
+  const view = document.getElementById('view-torneos');
+  const [torneos, tipos, categorias] = await Promise.all([
+    getAll('torneos'),
+    getAll('tiposTorneo'),
+    getAll('categoriasTorneo'),
+  ]);
+  const tiposMap = new Map(tipos.map((t) => [t.id, t]));
+  const categoriasMap = new Map(categorias.map((c) => [c.id, c]));
+  torneos.sort((a, b) => (b.fechaInicio || 0) - (a.fechaInicio || 0));
+  if (!torneos.length) {
+    view.innerHTML = '<div class="empty-state">Todavía no hay torneos. Usa el botón + para crear el primero.</div>';
+    return;
+  }
+  view.innerHTML = `<div class="list">${torneos.map((t) => torneoRowHtml(t, tiposMap, categoriasMap)).join('')}</div>`;
+  view.querySelectorAll('[data-action]').forEach((btn) => {
+    btn.addEventListener('click', () => handleTorneoAction(btn.dataset.action, btn.dataset.id));
+  });
+}
+
+function torneoRowHtml(t, tiposMap, categoriasMap) {
+  const activo = t.id === state.torneoActivoId;
+  const tipo = t.tipoTorneoId ? tiposMap.get(t.tipoTorneoId) : null;
+  const categoria = t.categoriaTorneoId ? categoriasMap.get(t.categoriaTorneoId) : null;
+  const detalles = [tipo ? tipo.nombre : null, categoria ? categoria.nombre : null, generoLabel(t.genero)]
+    .filter(Boolean).join(' · ');
+  return `
+    <div class="row">
+      <div class="row-main">
+        <div class="row-title">${escapeHtml(t.nombre)} ${activo ? '<span class="pill success">Activo</span>' : ''}</div>
+        <div class="row-sub">${escapeHtml(t.temporada)}${detalles ? ' · ' + escapeHtml(detalles) : ''}${t.activo ? '' : ' · <span class="pill neutral">Inactivo</span>'}</div>
+      </div>
+      <button class="btn" data-action="seleccionar" data-id="${t.id}">Usar</button>
+      <button class="btn icon" data-action="editar" data-id="${t.id}" title="Editar">✎</button>
+      <button class="btn icon danger" data-action="eliminar" data-id="${t.id}" title="Eliminar">🗑</button>
+    </div>`;
+}
+
+async function handleTorneoAction(action, id) {
   if (action === 'seleccionar') {
-    saveActiveCampeonato(id);
+    saveActiveTorneo(id);
     await render();
   } else if (action === 'editar') {
-    openCampeonatoForm(await getById('campeonatos', id));
+    openTorneoForm(await getById('torneos', id));
   } else if (action === 'eliminar') {
-    await softDelete('campeonatos', id);
-    if (state.campeonatoActivoId === id) saveActiveCampeonato(null);
+    await softDelete('torneos', id);
+    if (state.torneoActivoId === id) saveActiveTorneo(null);
     await render();
   }
 }
 
-function openCampeonatoForm(existing) {
+async function openTorneoForm(existing) {
+  const [tipos, categorias] = await Promise.all([getAll('tiposTorneo'), getAll('categoriasTorneo')]);
+  if (!tipos.length || !categorias.length) {
+    showToast('Crea al menos un Tipo de Torneo y una Categoría en la pestaña Catálogos antes de registrar un torneo.');
+    return;
+  }
   openForm({
-    title: existing ? 'Editar campeonato' : 'Nuevo campeonato',
+    title: existing ? 'Editar torneo' : 'Nuevo torneo',
     fields: [
       { name: 'nombre', label: 'Nombre', required: true },
       { name: 'temporada', label: 'Temporada', required: true },
+      { name: 'tipoTorneoId', label: 'Tipo de torneo', type: 'select', required: true, options: tipos.map((t) => ({ value: t.id, label: t.nombre })) },
+      { name: 'categoriaTorneoId', label: 'Categoría', type: 'select', required: true, options: categorias.map((c) => ({ value: c.id, label: c.nombre })) },
+      { name: 'genero', label: 'Género', type: 'select', required: true, options: GENEROS },
       { name: 'fechaInicio', label: 'Fecha de inicio', type: 'date' },
       { name: 'fechaFin', label: 'Fecha de fin', type: 'date' },
       { name: 'activo', label: 'Activo', type: 'checkbox' },
@@ -280,19 +409,25 @@ function openCampeonatoForm(existing) {
     initial: existing ? {
       nombre: existing.nombre,
       temporada: existing.temporada,
+      tipoTorneoId: existing.tipoTorneoId || tipos[0].id,
+      categoriaTorneoId: existing.categoriaTorneoId || categorias[0].id,
+      genero: existing.genero || 'femenino',
       fechaInicio: existing.fechaInicio ? dateInputValue(existing.fechaInicio) : '',
       fechaFin: existing.fechaFin ? dateInputValue(existing.fechaFin) : '',
       activo: existing.activo,
-    } : { activo: true },
+    } : { activo: true, tipoTorneoId: tipos[0].id, categoriaTorneoId: categorias[0].id, genero: 'femenino' },
     onSubmit: async (values) => {
       if (!values.nombre.trim() || !values.temporada.trim()) return;
-      const record = existing ? { ...existing } : { id: newId('camp_'), deleted: false };
+      const record = existing ? { ...existing } : { id: newId('tor_'), deleted: false };
       record.nombre = values.nombre.trim();
       record.temporada = values.temporada.trim();
+      record.tipoTorneoId = values.tipoTorneoId;
+      record.categoriaTorneoId = values.categoriaTorneoId;
+      record.genero = values.genero;
       record.fechaInicio = values.fechaInicio ? Date.parse(values.fechaInicio) : null;
       record.fechaFin = values.fechaFin ? Date.parse(values.fechaFin) : null;
       record.activo = values.activo;
-      await put('campeonatos', touch(record));
+      await put('torneos', touch(record));
       await render();
     },
   });
@@ -302,27 +437,29 @@ function openCampeonatoForm(existing) {
 
 async function renderEquipos() {
   const view = document.getElementById('view-equipos');
-  if (state.plantillaEquipoId) {
-    await renderPlantilla(view, state.plantillaEquipoId);
+  if (state.convocatoriaEquipoId) {
+    await renderConvocatoria(view, state.convocatoriaEquipoId);
     return;
   }
-  const equipos = (await getAll('equipos')).sort((a, b) => a.nombre.localeCompare(b.nombre));
-  const campeonatoId = state.campeonatoActivoId;
+  const [equipos, paises] = await Promise.all([getAll('equipos'), getAll('paises')]);
+  equipos.sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const paisesMap = new Map(paises.map((p) => [p.id, p]));
+  const torneoId = state.torneoActivoId;
   const inscritos = new Set();
   const linkByEquipo = new Map();
-  if (campeonatoId) {
-    const links = await getAllByIndex('campeonatoEquipos', 'campeonatoId', campeonatoId);
+  if (torneoId) {
+    const links = await getAllByIndex('torneoEquipos', 'torneoId', torneoId);
     for (const l of links) { inscritos.add(l.equipoId); linkByEquipo.set(l.equipoId, l); }
   }
 
   let html = '';
-  if (!campeonatoId) {
-    html += '<div class="hint">Selecciona un campeonato en la pestaña Campeonatos para inscribir equipos y ver su plantilla.</div>';
+  if (!torneoId) {
+    html += '<div class="hint">Selecciona un torneo en la pestaña Torneos para inscribir equipos y ver su convocatoria.</div>';
   }
   if (!equipos.length) {
     html += '<div class="empty-state">Todavía no hay equipos. Usa el botón + para crear el primero.</div>';
   } else {
-    html += `<div class="list">${equipos.map((e) => equipoRowHtml(e, campeonatoId, inscritos.has(e.id))).join('')}</div>`;
+    html += `<div class="list">${equipos.map((e) => equipoRowHtml(e, paisesMap.get(e.paisId), torneoId, inscritos.has(e.id))).join('')}</div>`;
   }
   view.innerHTML = html;
   view.querySelectorAll('[data-action]').forEach((btn) => {
@@ -330,18 +467,18 @@ async function renderEquipos() {
   });
 }
 
-function equipoRowHtml(e, campeonatoId, inscrito) {
+function equipoRowHtml(e, pais, torneoId, inscrito) {
   let middleBtn = '';
-  if (campeonatoId) {
+  if (torneoId) {
     middleBtn = inscrito
-      ? `<button class="btn" data-action="plantilla" data-id="${e.id}">Plantilla</button>`
+      ? `<button class="btn" data-action="convocatoria" data-id="${e.id}">Convocatoria</button>`
       : `<button class="btn" data-action="inscribir" data-id="${e.id}">Inscribir</button>`;
   }
   return `
     <div class="row">
       <div class="row-main">
-        <div class="row-title">${escapeHtml(e.nombre)} ${e.esLocal ? '<span class="pill success">Local</span>' : ''}</div>
-        ${e.ciudad ? `<div class="row-sub">${escapeHtml(e.ciudad)}</div>` : ''}
+        <div class="row-title">${escapeHtml(e.nombre)}</div>
+        <div class="row-sub">${pais ? escapeHtml(pais.nombre) : 'Sin país'}${e.ciudad ? ' · ' + escapeHtml(e.ciudad) : ''} · <span class="pill ${estadoSimplePillClass(e.estado)}">${estadoSimpleLabel(e.estado)}</span></div>
       </div>
       ${middleBtn}
       <button class="btn icon" data-action="editar" data-id="${e.id}" title="Editar">✎</button>
@@ -356,41 +493,50 @@ async function handleEquipoAction(action, id, link) {
     await softDelete('equipos', id);
     await render();
   } else if (action === 'inscribir') {
-    await ensureInscrito(state.campeonatoActivoId, id);
+    await ensureInscrito(state.torneoActivoId, id);
     await render();
-  } else if (action === 'plantilla') {
-    const ce = link || await ensureInscrito(state.campeonatoActivoId, id);
+  } else if (action === 'convocatoria') {
+    const te = link || await ensureInscrito(state.torneoActivoId, id);
     const equipo = await getById('equipos', id);
-    state.plantillaEquipoId = ce.id;
-    state.plantillaEquipoNombre = equipo ? equipo.nombre : '';
+    state.convocatoriaEquipoId = te.id;
+    state.convocatoriaEquipoNombre = equipo ? equipo.nombre : '';
     await render();
   }
 }
 
-async function ensureInscrito(campeonatoId, equipoId) {
-  const links = await getAllByIndex('campeonatoEquipos', 'campeonatoId', campeonatoId);
+async function ensureInscrito(torneoId, equipoId) {
+  const links = await getAllByIndex('torneoEquipos', 'torneoId', torneoId);
   const existing = links.find((l) => l.equipoId === equipoId);
   if (existing) return existing;
-  const record = touch({ id: newId('ce_'), campeonatoId, equipoId, grupo: null, deleted: false });
-  await put('campeonatoEquipos', record);
+  const record = touch({ id: newId('te_'), torneoId, equipoId, grupo: null, deleted: false });
+  await put('torneoEquipos', record);
   return record;
 }
 
-function openEquipoForm(existing) {
+async function openEquipoForm(existing) {
+  const paises = await getAll('paises');
+  if (!paises.length) {
+    showToast('Crea al menos un país en la pestaña Países antes de registrar un equipo.');
+    return;
+  }
   openForm({
     title: existing ? 'Editar equipo' : 'Nuevo equipo',
     fields: [
       { name: 'nombre', label: 'Nombre', required: true },
+      { name: 'paisId', label: 'País', type: 'select', required: true, options: paises.map((p) => ({ value: p.id, label: p.nombre })) },
       { name: 'ciudad', label: 'Ciudad / club (opcional)' },
-      { name: 'esLocal', label: 'Mi equipo (Local) — habilita el registro de lanzamientos por zona', type: 'checkbox' },
+      { name: 'estado', label: 'Estado', type: 'select', required: true, options: ESTADOS_SIMPLES },
     ],
-    initial: existing ? { nombre: existing.nombre, ciudad: existing.ciudad || '', esLocal: !!existing.esLocal } : {},
+    initial: existing
+      ? { nombre: existing.nombre, paisId: existing.paisId || paises[0].id, ciudad: existing.ciudad || '', estado: existing.estado || 'activo' }
+      : { paisId: paises[0].id, estado: 'activo' },
     onSubmit: async (values) => {
       if (!values.nombre.trim()) return;
       const record = existing ? { ...existing } : { id: newId('equ_'), deleted: false };
       record.nombre = values.nombre.trim();
+      record.paisId = values.paisId;
       record.ciudad = values.ciudad.trim() || null;
-      record.esLocal = !!values.esLocal;
+      record.estado = values.estado;
       await put('equipos', touch(record));
       await render();
     },
@@ -440,89 +586,98 @@ function openLanzamientoForm(existing) {
   });
 }
 
-// ---------- plantillas ----------
+// ---------- convocatoria (jugadores activos/inactivos de un equipo para un torneo) ----------
 
-async function renderPlantilla(view, campeonatoEquipoId) {
-  const roster = await getAllByIndex('plantillas', 'campeonatoEquipoId', campeonatoEquipoId);
-  const jugadoresMap = new Map((await getAll('jugadores')).map((j) => [j.id, j]));
+async function renderConvocatoria(view, torneoEquipoId) {
+  const [roster, equipo] = await Promise.all([
+    getAllByIndex('convocatorias', 'torneoEquipoId', torneoEquipoId),
+    getTorneoEquipoEquipo(torneoEquipoId),
+  ]);
+  const jugadoresMap = new Map((equipo ? await getAllByIndex('jugadores', 'paisId', equipo.paisId) : []).map((j) => [j.id, j]));
   const rows = roster
-    .map((p) => ({ plantilla: p, jugador: jugadoresMap.get(p.jugadorId) }))
+    .map((c) => ({ convocatoria: c, jugador: jugadoresMap.get(c.jugadorId) }))
     .filter((r) => r.jugador)
-    .sort((a, b) => (a.plantilla.numeroCamiseta ?? 99) - (b.plantilla.numeroCamiseta ?? 99));
+    .sort((a, b) => (a.convocatoria.numeroCamiseta ?? 99) - (b.convocatoria.numeroCamiseta ?? 99));
 
   let html = `
     <div class="view-header">
-      <h2>Plantilla: ${escapeHtml(state.plantillaEquipoNombre)}</h2>
+      <h2>Convocatoria: ${escapeHtml(state.convocatoriaEquipoNombre)}</h2>
       <button class="btn" data-action="volver">← Volver a equipos</button>
     </div>`;
   html += rows.length
-    ? `<div class="list">${rows.map(plantillaRowHtml).join('')}</div>`
-    : '<div class="empty-state">Todavía no hay jugadores en esta plantilla. Usa el botón + para agregar uno.</div>';
+    ? `<div class="list">${rows.map(convocatoriaRowHtml).join('')}</div>`
+    : '<div class="empty-state">Todavía no hay jugadores convocados. Usa el botón + para agregar uno.</div>';
   view.innerHTML = html;
 
   view.querySelector('[data-action="volver"]').addEventListener('click', () => {
-    state.plantillaEquipoId = null;
+    state.convocatoriaEquipoId = null;
     render();
   });
-  view.querySelectorAll('[data-plantilla-action]').forEach((btn) => {
-    btn.addEventListener('click', () => handlePlantillaAction(btn.dataset.plantillaAction, btn.dataset.id, campeonatoEquipoId));
+  view.querySelectorAll('[data-convocatoria-action]').forEach((btn) => {
+    btn.addEventListener('click', () => handleConvocatoriaAction(btn.dataset.convocatoriaAction, btn.dataset.id, torneoEquipoId));
   });
 }
 
-function plantillaRowHtml({ plantilla, jugador }) {
+async function getTorneoEquipoEquipo(torneoEquipoId) {
+  const te = await getById('torneoEquipos', torneoEquipoId);
+  if (!te) return null;
+  return getById('equipos', te.equipoId);
+}
+
+function convocatoriaRowHtml({ convocatoria, jugador }) {
   return `
     <div class="row">
       <div class="row-main">
-        <div class="row-title">#${plantilla.numeroCamiseta ?? '-'} ${escapeHtml(jugador.nombre)} ${escapeHtml(jugador.apellido)}</div>
-        <div class="row-sub">${plantilla.posicion ? escapeHtml(plantilla.posicion) : 'Sin posición'}</div>
+        <div class="row-title">#${convocatoria.numeroCamiseta ?? '-'} ${escapeHtml(jugador.nombre)} ${escapeHtml(jugador.apellido)}</div>
+        <div class="row-sub"><span class="pill ${estadoSimplePillClass(convocatoria.estado)}">${estadoSimpleLabel(convocatoria.estado)}</span></div>
       </div>
-      <button class="btn icon" data-plantilla-action="editar" data-id="${plantilla.id}" title="Editar">✎</button>
-      <button class="btn icon danger" data-plantilla-action="quitar" data-id="${plantilla.id}" title="Quitar">🗑</button>
+      <button class="btn icon" data-convocatoria-action="editar" data-id="${convocatoria.id}" title="Editar">✎</button>
+      <button class="btn icon danger" data-convocatoria-action="quitar" data-id="${convocatoria.id}" title="Quitar">🗑</button>
     </div>`;
 }
 
-async function handlePlantillaAction(action, plantillaId, campeonatoEquipoId) {
+async function handleConvocatoriaAction(action, convocatoriaId, torneoEquipoId) {
   if (action === 'editar') {
-    openPlantillaForm(campeonatoEquipoId, await getById('plantillas', plantillaId));
+    openConvocatoriaForm(torneoEquipoId, await getById('convocatorias', convocatoriaId));
   } else if (action === 'quitar') {
-    await softDelete('plantillas', plantillaId);
+    await softDelete('convocatorias', convocatoriaId);
     await render();
   }
 }
 
-async function openAddJugadorToPlantilla(campeonatoEquipoId) {
-  const roster = await getAllByIndex('plantillas', 'campeonatoEquipoId', campeonatoEquipoId);
-  const yaEnPlantilla = new Set(roster.map((p) => p.jugadorId));
-  const jugadores = (await getAll('jugadores'))
-    .filter((j) => !yaEnPlantilla.has(j.id))
+async function openAddJugadorToConvocatoria(torneoEquipoId) {
+  const equipo = await getTorneoEquipoEquipo(torneoEquipoId);
+  if (!equipo) return;
+  const [roster, jugadoresPais] = await Promise.all([
+    getAllByIndex('convocatorias', 'torneoEquipoId', torneoEquipoId),
+    getAllByIndex('jugadores', 'paisId', equipo.paisId),
+  ]);
+  const yaConvocados = new Set(roster.map((c) => c.jugadorId));
+  const jugadores = jugadoresPais
+    .filter((j) => !yaConvocados.has(j.id))
     .sort((a, b) => a.apellido.localeCompare(b.apellido));
   openPicker({
     title: 'Selecciona un jugador',
     items: jugadores,
     labelFn: (j) => `${j.nombre} ${j.apellido}`,
-    emptyMessage: 'No hay jugadores disponibles. Crea uno en la pestaña Jugadores.',
-    onPick: (j) => openPlantillaForm(campeonatoEquipoId, null, j.id),
+    emptyMessage: 'No hay jugadores disponibles de este país. Créalos en la pestaña Jugadores.',
+    onPick: (j) => openConvocatoriaForm(torneoEquipoId, null, j.id),
   });
 }
 
-function openPlantillaForm(campeonatoEquipoId, existing, jugadorId) {
+function openConvocatoriaForm(torneoEquipoId, existing, jugadorId) {
   openForm({
-    title: 'Número y posición',
+    title: 'Convocatoria: número y estado',
     fields: [
       { name: 'numeroCamiseta', label: 'Número de camiseta', type: 'number' },
-      {
-        name: 'posicion',
-        label: 'Posición',
-        type: 'select',
-        options: [{ value: '', label: '(sin posición)' }, ...POSICIONES.map((p) => ({ value: p, label: p }))],
-      },
+      { name: 'estado', label: 'Estado', type: 'select', required: true, options: ESTADOS_SIMPLES },
     ],
-    initial: existing ? { numeroCamiseta: existing.numeroCamiseta, posicion: existing.posicion || '' } : {},
+    initial: existing ? { numeroCamiseta: existing.numeroCamiseta, estado: existing.estado || 'activo' } : { estado: 'activo' },
     onSubmit: async (values) => {
-      const record = existing ? { ...existing } : { id: newId('pla_'), campeonatoEquipoId, jugadorId, deleted: false };
+      const record = existing ? { ...existing } : { id: newId('conv_'), torneoEquipoId, jugadorId, deleted: false };
       record.numeroCamiseta = values.numeroCamiseta;
-      record.posicion = values.posicion || null;
-      await put('plantillas', touch(record));
+      record.estado = values.estado;
+      await put('convocatorias', touch(record));
       await render();
     },
   });
@@ -532,17 +687,25 @@ function openPlantillaForm(campeonatoEquipoId, existing, jugadorId) {
 
 async function renderJugadores() {
   const view = document.getElementById('view-jugadores');
-  const jugadores = (await getAll('jugadores')).sort((a, b) => a.apellido.localeCompare(b.apellido));
+  const [jugadores, paises] = await Promise.all([getAll('jugadores'), getAll('paises')]);
+  jugadores.sort((a, b) => a.apellido.localeCompare(b.apellido));
+  const paisesMap = new Map(paises.map((p) => [p.id, p]));
   if (!jugadores.length) {
     view.innerHTML = '<div class="empty-state">Todavía no hay jugadores. Usa el botón + para crear el primero.</div>';
     return;
   }
-  view.innerHTML = `<div class="list">${jugadores.map((j) => `
+  view.innerHTML = `<div class="list">${jugadores.map((j) => {
+    const pais = paisesMap.get(j.paisId);
+    return `
     <div class="row">
-      <div class="row-main"><div class="row-title">${escapeHtml(j.nombre)} ${escapeHtml(j.apellido)}</div></div>
+      <div class="row-main">
+        <div class="row-title">${escapeHtml(j.nombre)} ${escapeHtml(j.apellido)}</div>
+        <div class="row-sub">${pais ? escapeHtml(pais.nombre) : 'Sin país'} · <span class="pill ${estadoSimplePillClass(j.estado)}">${estadoSimpleLabel(j.estado)}</span></div>
+      </div>
       <button class="btn icon" data-action="editar" data-id="${j.id}" title="Editar">✎</button>
       <button class="btn icon danger" data-action="eliminar" data-id="${j.id}" title="Eliminar">🗑</button>
-    </div>`).join('')}</div>`;
+    </div>`;
+  }).join('')}</div>`;
   view.querySelectorAll('[data-action]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (btn.dataset.action === 'editar') openJugadorForm(await getById('jugadores', btn.dataset.id));
@@ -551,19 +714,30 @@ async function renderJugadores() {
   });
 }
 
-function openJugadorForm(existing) {
+async function openJugadorForm(existing) {
+  const paises = await getAll('paises');
+  if (!paises.length) {
+    showToast('Crea al menos un país en la pestaña Países antes de registrar un jugador.');
+    return;
+  }
   openForm({
     title: existing ? 'Editar jugador' : 'Nuevo jugador',
     fields: [
       { name: 'nombre', label: 'Nombre', required: true },
       { name: 'apellido', label: 'Apellido', required: true },
+      { name: 'paisId', label: 'País', type: 'select', required: true, options: paises.map((p) => ({ value: p.id, label: p.nombre })) },
+      { name: 'estado', label: 'Estado', type: 'select', required: true, options: ESTADOS_SIMPLES },
     ],
-    initial: existing ? { nombre: existing.nombre, apellido: existing.apellido } : {},
+    initial: existing
+      ? { nombre: existing.nombre, apellido: existing.apellido, paisId: existing.paisId || paises[0].id, estado: existing.estado || 'activo' }
+      : { paisId: paises[0].id, estado: 'activo' },
     onSubmit: async (values) => {
       if (!values.nombre.trim() || !values.apellido.trim()) return;
       const record = existing ? { ...existing } : { id: newId('jug_'), deleted: false };
       record.nombre = values.nombre.trim();
       record.apellido = values.apellido.trim();
+      record.paisId = values.paisId;
+      record.estado = values.estado;
       await put('jugadores', touch(record));
       await render();
     },
@@ -585,15 +759,15 @@ async function computeScore(partidoId, equipoLocalId, equipoVisitanteId) {
 
 async function renderPartidos() {
   const view = document.getElementById('view-partidos');
-  if (!state.campeonatoActivoId) {
-    view.innerHTML = '<div class="hint">Selecciona un campeonato en la pestaña Campeonatos para ver y crear sus partidos.</div>';
+  if (!state.torneoActivoId) {
+    view.innerHTML = '<div class="hint">Selecciona un torneo en la pestaña Torneos para ver y crear sus partidos.</div>';
     return;
   }
   if (state.partidoDetailId) {
     await renderPartidoDetalle(view, state.partidoDetailId);
     return;
   }
-  const partidos = (await getAllByIndex('partidos', 'campeonatoId', state.campeonatoActivoId))
+  const partidos = (await getAllByIndex('partidos', 'torneoId', state.torneoActivoId))
     .sort((a, b) => (a.fecha || 0) - (b.fecha || 0));
   if (!partidos.length) {
     view.innerHTML = '<div class="empty-state">Todavía no hay partidos. Usa el botón + para crear el primero.</div>';
@@ -620,23 +794,30 @@ async function renderPartidos() {
 }
 
 async function openPartidoForm() {
-  const campeonatoId = state.campeonatoActivoId;
-  const links = await getAllByIndex('campeonatoEquipos', 'campeonatoId', campeonatoId);
+  const torneoId = state.torneoActivoId;
+  const links = await getAllByIndex('torneoEquipos', 'torneoId', torneoId);
   const equiposMap = new Map((await getAll('equipos')).map((e) => [e.id, e]));
   const options = links
     .map((l) => ({ value: l.equipoId, label: equiposMap.get(l.equipoId) ? equiposMap.get(l.equipoId).nombre : null }))
     .filter((o) => o.label);
 
   if (options.length < 2) {
-    showToast('Inscribe al menos dos equipos en este campeonato antes de crear un partido.');
+    showToast('Inscribe al menos dos equipos en este torneo antes de crear un partido.');
     return;
   }
+
+  const estadisticasOptions = [
+    { value: '', label: 'Ninguno' },
+    { value: 'local', label: 'El equipo local' },
+    { value: 'visitante', label: 'El equipo visitante' },
+  ];
 
   openForm({
     title: 'Nuevo partido',
     fields: [
       { name: 'equipoLocalId', label: 'Equipo local', type: 'select', options, required: true },
       { name: 'equipoVisitanteId', label: 'Equipo visitante', type: 'select', options, required: true },
+      { name: 'equipoEstadisticas', label: 'Equipo a registrar estadísticas (lanzamientos/pérdidas)', type: 'select', options: estadisticasOptions },
       { name: 'fecha', label: 'Fecha y hora', type: 'datetime-local', required: true },
       { name: 'lugar', label: 'Lugar (opcional)' },
       { name: 'jornada', label: 'Jornada (opcional)', type: 'number' },
@@ -644,6 +825,7 @@ async function openPartidoForm() {
     initial: {
       equipoLocalId: options[0].value,
       equipoVisitanteId: options[1].value,
+      equipoEstadisticas: '',
       fecha: datetimeInputValue(Date.now()),
     },
     onSubmit: async (values) => {
@@ -651,11 +833,17 @@ async function openPartidoForm() {
         showToast('El equipo local y visitante deben ser distintos.');
         return;
       }
+      const equipoEstadisticasId = values.equipoEstadisticas === 'local'
+        ? values.equipoLocalId
+        : values.equipoEstadisticas === 'visitante'
+          ? values.equipoVisitanteId
+          : null;
       const record = touch({
         id: newId('par_'),
-        campeonatoId,
+        torneoId,
         equipoLocalId: values.equipoLocalId,
         equipoVisitanteId: values.equipoVisitanteId,
+        equipoEstadisticasId,
         fecha: values.fecha ? Date.parse(values.fecha) : Date.now(),
         lugar: values.lugar.trim() || null,
         jornada: values.jornada,
@@ -685,26 +873,23 @@ async function renderPartidoDetalle(view, partidoId) {
     renderEquipoColumna(partido, partido.equipoVisitanteId),
   ]);
 
-  // "esLocalTeam" = el equipo marcado como "Local" (mi equipo) en la pestaña
-  // Equipos — no confundir con equipoLocalId/eLocal, que es el local/visitante
-  // de ESTE partido en particular. En el detalle solo se muestra la plantilla
-  // de "mi equipo"; si ninguno de los dos está marcado como Local, se
-  // muestran ambos como respaldo.
-  const equipoStatsBtnHtml = (col, equipoId) => col.esLocalTeam
+  const equipoStatsBtnHtml = (col, equipoId) => col.esEquipoEstadisticas
     ? `<button type="button" class="btn" data-action="tabla-equipo" data-equipo-id="${equipoId}" style="margin-bottom:8px;">Estadísticas del equipo</button>`
     : '';
+  const agregarJugadorBtnHtml = (equipoId) => `<button type="button" class="btn" data-action="agregar-jugador" data-equipo-id="${equipoId}" style="margin-top:8px;">+ Agregar jugador al partido</button>`;
 
-  const equiposAMostrar = colLocal.esLocalTeam
+  const equipoCardHtml = (col, equipoId, equipo) => `
+    <div class="card"><h3>${escapeHtml(equipo ? equipo.nombre : '?')}</h3>${equipoStatsBtnHtml(col, equipoId)}${col.html}${agregarJugadorBtnHtml(equipoId)}</div>`;
+
+  const equiposAMostrar = colLocal.esEquipoEstadisticas
     ? [{ col: colLocal, equipoId: partido.equipoLocalId, equipo: eLocal }]
-    : colVisitante.esLocalTeam
+    : colVisitante.esEquipoEstadisticas
       ? [{ col: colVisitante, equipoId: partido.equipoVisitanteId, equipo: eVisitante }]
       : [
           { col: colLocal, equipoId: partido.equipoLocalId, equipo: eLocal },
           { col: colVisitante, equipoId: partido.equipoVisitanteId, equipo: eVisitante },
         ];
-  const teamsGridHtml = equiposAMostrar.map(({ col, equipoId, equipo }) => `
-    <div class="card"><h3>${escapeHtml(equipo ? equipo.nombre : '?')}</h3>${equipoStatsBtnHtml(col, equipoId)}${col.html}</div>
-  `).join('');
+  const teamsGridHtml = equiposAMostrar.map(({ col, equipoId, equipo }) => equipoCardHtml(col, equipoId, equipo)).join('');
 
   view.innerHTML = `
     <div class="view-header">
@@ -748,31 +933,42 @@ async function renderPartidoDetalle(view, partidoId) {
       await showTablaEquipo(partido, equipoId, equipo ? equipo.nombre : '');
     });
   });
+  view.querySelectorAll('[data-action="agregar-jugador"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await openAddJugadorToPartido(partido, btn.dataset.equipoId);
+    });
+  });
   wireStatControls(view, partidoId);
 }
 
 async function renderEquipoColumna(partido, equipoId) {
-  const links = await getAllByIndex('campeonatoEquipos', 'campeonatoId', partido.campeonatoId);
-  const ce = links.find((l) => l.equipoId === equipoId);
-  if (!ce) return { html: '<div class="row-sub">Equipo no inscrito en este campeonato.</div>', esLocalTeam: false };
-  const roster = await getAllByIndex('plantillas', 'campeonatoEquipoId', ce.id);
-  if (!roster.length) return { html: '<div class="row-sub">Sin jugadores en la plantilla.</div>', esLocalTeam: false };
-  const equipo = await getById('equipos', equipoId);
-  const esLocalTeam = !!(equipo && equipo.esLocal);
-  const jugadoresMap = new Map((await getAll('jugadores')).map((j) => [j.id, j]));
-  const statsRows = await getAllByIndex('estadisticas', 'partidoId', partido.id);
+  const links = await getAllByIndex('torneoEquipos', 'torneoId', partido.torneoId);
+  const te = links.find((l) => l.equipoId === equipoId);
+  if (!te) return { html: '<div class="row-sub">Equipo no inscrito en este torneo.</div>', esEquipoEstadisticas: false };
+  const alineacion = await getAllByIndex('partidoJugadores', 'partidoId', partido.id);
+  const alineacionEquipo = alineacion.filter((pj) => pj.equipoId === equipoId);
+  const esEquipoEstadisticas = equipoId === partido.equipoEstadisticasId;
+  if (!alineacionEquipo.length) return { html: '<div class="row-sub">Sin jugadores en la alineación de este partido.</div>', esEquipoEstadisticas };
+
+  const [jugadores, convocatoria, statsRows] = await Promise.all([
+    getAll('jugadores'),
+    getAllByIndex('convocatorias', 'torneoEquipoId', te.id),
+    getAllByIndex('estadisticas', 'partidoId', partido.id),
+  ]);
+  const jugadoresMap = new Map(jugadores.map((j) => [j.id, j]));
+  const numeroByJugador = new Map(convocatoria.map((c) => [c.jugadorId, c.numeroCamiseta]));
   const statsByJugador = new Map(statsRows.map((s) => [s.jugadorId, s]));
 
-  const rows = roster
-    .map((p) => ({ plantilla: p, jugador: jugadoresMap.get(p.jugadorId) }))
+  const rows = alineacionEquipo
+    .map((pj) => ({ pj, jugador: jugadoresMap.get(pj.jugadorId), numeroCamiseta: numeroByJugador.get(pj.jugadorId) }))
     .filter((r) => r.jugador)
-    .sort((a, b) => (a.plantilla.numeroCamiseta ?? 99) - (b.plantilla.numeroCamiseta ?? 99));
+    .sort((a, b) => (a.numeroCamiseta ?? 99) - (b.numeroCamiseta ?? 99));
 
-  const html = rows.map(({ plantilla, jugador }) => {
+  const html = rows.map(({ pj, jugador, numeroCamiseta }) => {
     const stat = statsByJugador.get(jugador.id) || defaultStat(partido.id, jugador.id, equipoId);
-    return playerStatRowHtml(plantilla, jugador, stat, equipoId, esLocalTeam);
+    return playerStatRowHtml(pj, jugador, numeroCamiseta, stat, equipoId, esEquipoEstadisticas);
   }).join('');
-  return { html, esLocalTeam };
+  return { html, esEquipoEstadisticas };
 }
 
 function defaultStat(partidoId, jugadorId, equipoId) {
@@ -784,20 +980,20 @@ function defaultStat(partidoId, jugadorId, equipoId) {
   };
 }
 
-function playerStatRowHtml(plantilla, jugador, stat, equipoId, esLocalTeam) {
-  const esPortero = plantilla.posicion === 'portero';
-  // Para el equipo marcado como "Local", Goles se calcula a partir de los
-  // lanzamientos por zona (ver syncGolesFromTiros) en vez de contarse a mano.
-  const golesControl = esLocalTeam
+function playerStatRowHtml(pj, jugador, numeroCamiseta, stat, equipoId, esEquipoEstadisticas) {
+  const esPortero = pj.posicion === 'portero';
+  // Para el equipo con estadísticas detalladas, Goles se calcula a partir de
+  // los lanzamientos por zona (ver syncGolesFromTiros) en vez de contarse a mano.
+  const golesControl = esEquipoEstadisticas
     ? `<span class="stat-counter" data-field="goles"><span>Goles</span><span class="value tabular">${stat.goles || 0}</span></span>`
     : statCounterHtml('goles', 'Goles', stat.goles);
-  const lanzamientosBtns = esLocalTeam
+  const lanzamientosBtns = esEquipoEstadisticas
     ? `<button type="button" class="btn" data-action="tabla-jugador">Tabla</button>`
     : '';
-  // Para el equipo Local, Asist., 2min, Paradas y Gol. recib. se editan desde
-  // el diálogo de Lanzamientos (junto a Gol/P/X); Am/Roj/Az quedan ocultas
-  // por ahora.
-  const extraStatsHtml = esLocalTeam
+  // Para el equipo con estadísticas detalladas, Asist., 2min, Paradas y Gol.
+  // recib. se editan desde el diálogo de Lanzamientos/Pérdidas; Am/Roj/Az
+  // quedan ocultas por ahora.
+  const extraStatsHtml = esEquipoEstadisticas
     ? ''
     : `${statCounterHtml('asistencias', 'Asist.', stat.asistencias)}
        ${statCounterHtml('exclusiones2min', '2min', stat.exclusiones2min)}
@@ -807,13 +1003,13 @@ function playerStatRowHtml(plantilla, jugador, stat, equipoId, esLocalTeam) {
        ${cardToggleHtml('tarjetaRoja', 'roja', 'Roj', stat.tarjetaRoja)}
        ${cardToggleHtml('tarjetaAzul', 'azul', 'Az', stat.tarjetaAzul)}`;
   const nombreCompleto = `${escapeHtml(jugador.nombre)} ${escapeHtml(jugador.apellido)}`;
-  const nombreHtml = esLocalTeam
+  const nombreHtml = esEquipoEstadisticas
     ? `<button type="button" class="player-name player-name-clickable" data-action="lanzamientos">${nombreCompleto}</button>`
     : `<div class="player-name">${nombreCompleto}</div>`;
-  if (esLocalTeam) {
+  if (esEquipoEstadisticas) {
     return `
       <div class="player-row" data-jugador-id="${jugador.id}" data-equipo-id="${equipoId}" data-es-portero="${esPortero}">
-        <div class="tabular">#${plantilla.numeroCamiseta ?? '-'}</div>
+        <div class="tabular">#${numeroCamiseta ?? '-'}</div>
         <div class="stat-controls player-line-local">
           ${nombreHtml}
           ${golesControl}
@@ -824,7 +1020,7 @@ function playerStatRowHtml(plantilla, jugador, stat, equipoId, esLocalTeam) {
   }
   return `
     <div class="player-row" data-jugador-id="${jugador.id}" data-equipo-id="${equipoId}">
-      <div class="tabular">#${plantilla.numeroCamiseta ?? '-'}</div>
+      <div class="tabular">#${numeroCamiseta ?? '-'}</div>
       <div>
         ${nombreHtml}
         <div class="stat-controls">
@@ -873,7 +1069,7 @@ function wireStatControls(view, partidoId) {
     row.querySelectorAll('[data-action="lanzamientos"]').forEach((trigger) => {
       trigger.addEventListener('click', async () => {
         const [partido, jugador] = await Promise.all([getById('partidos', partidoId), getById('jugadores', jugadorId)]);
-        if (partido && jugador) await openLanzamientosPicker(partido, jugador, equipoId, esPortero);
+        if (partido && jugador) await openLanzamientosYPerdidas(partido, jugador, equipoId, esPortero);
       });
     });
     const tablaBtn = row.querySelector('[data-action="tabla-jugador"]');
@@ -903,7 +1099,64 @@ async function toggleStat(partidoId, jugadorId, equipoId, field) {
   await put('estadisticas', touch(stat));
 }
 
-// ---------- lanzamientos por zona (solo equipo "Local") ----------
+// ---------- alineación de partido (jugadores convocados que juegan este partido) ----------
+
+async function openAddJugadorToPartido(partido, equipoId) {
+  const links = await getAllByIndex('torneoEquipos', 'torneoId', partido.torneoId);
+  const te = links.find((l) => l.equipoId === equipoId);
+  if (!te) {
+    showToast('Este equipo no está inscrito en el torneo.');
+    return;
+  }
+  const [convocatoria, alineacion, jugadores] = await Promise.all([
+    getAllByIndex('convocatorias', 'torneoEquipoId', te.id),
+    getAllByIndex('partidoJugadores', 'partidoId', partido.id),
+    getAll('jugadores'),
+  ]);
+  const jugadoresMap = new Map(jugadores.map((j) => [j.id, j]));
+  const yaEnPartido = new Set(alineacion.filter((pj) => pj.equipoId === equipoId).map((pj) => pj.jugadorId));
+  const disponibles = convocatoria
+    .filter((c) => c.estado === 'activo' && !yaEnPartido.has(c.jugadorId))
+    .map((c) => jugadoresMap.get(c.jugadorId))
+    .filter(Boolean)
+    .sort((a, b) => a.apellido.localeCompare(b.apellido));
+  openPicker({
+    title: 'Selecciona un jugador convocado',
+    items: disponibles,
+    labelFn: (j) => `${j.nombre} ${j.apellido}`,
+    emptyMessage: 'No hay jugadores activos convocados a este torneo para este equipo. Agrégalos en Equipos → Convocatoria.',
+    onPick: (j) => openPartidoJugadorForm(partido.id, equipoId, null, j.id),
+  });
+}
+
+function partidoJugadorId(partidoId, equipoId, jugadorId) {
+  return `pj_${partidoId}_${equipoId}_${jugadorId}`;
+}
+
+function openPartidoJugadorForm(partidoId, equipoId, existing, jugadorId) {
+  openForm({
+    title: 'Posición en este partido',
+    fields: [
+      {
+        name: 'posicion',
+        label: 'Posición',
+        type: 'select',
+        options: [{ value: '', label: '(sin posición)' }, ...POSICIONES.map((p) => ({ value: p, label: p }))],
+      },
+    ],
+    initial: existing ? { posicion: existing.posicion || '' } : {},
+    onSubmit: async (values) => {
+      const record = existing
+        ? { ...existing }
+        : { id: partidoJugadorId(partidoId, equipoId, jugadorId), partidoId, equipoId, jugadorId, deleted: false };
+      record.posicion = values.posicion || null;
+      await put('partidoJugadores', touch(record));
+      await render();
+    },
+  });
+}
+
+// ---------- lanzamientos por zona (solo equipo con estadísticas detalladas) ----------
 
 function tiroId(partidoId, jugadorId, lanzamientoId) {
   return `tiro_${partidoId}_${jugadorId}_${lanzamientoId}`;
@@ -924,7 +1177,7 @@ async function saveTiro(tiro, field, nextValue, partidoId, jugadorId, equipoId) 
 
 // Mantiene estadisticas.goles del jugador igual a la suma de goles de sus
 // lanzamientos, así el marcador y el resto de la UI (que ya lee
-// estadisticas.goles) no necesitan cambios para el equipo Local.
+// estadisticas.goles) no necesitan cambios para el equipo con estadísticas.
 async function syncGolesFromTiros(partidoId, jugadorId, equipoId) {
   const tiros = (await getAllByIndex('tiros', 'partidoId', partidoId)).filter((t) => t.jugadorId === jugadorId);
   const totalGoles = tiros.reduce((sum, t) => sum + (t.gol || 0), 0);
@@ -933,16 +1186,86 @@ async function syncGolesFromTiros(partidoId, jugadorId, equipoId) {
   await put('estadisticas', touch(stat));
 }
 
-async function openLanzamientosPicker(partido, jugador, equipoId, esPortero) {
-  const tipos = (await getAll('lanzamientos'))
-    .sort((a, b) => (a.orden ?? 99) - (b.orden ?? 99) || a.nombre.localeCompare(b.nombre));
-  openPicker({
-    title: `Lanzamientos — ${jugador.nombre} ${jugador.apellido}`,
-    items: tipos,
-    labelFn: (t) => t.nombre,
-    emptyMessage: 'No hay tipos de lanzamiento. Créalos en la pestaña Lanzamientos.',
-    onPick: (tipo) => openTiroDialog(partido, jugador, equipoId, tipo, esPortero),
+async function getLanzamientosCatalogo() {
+  return (await getAll('lanzamientos')).sort((a, b) => (a.orden ?? 99) - (b.orden ?? 99) || a.nombre.localeCompare(b.nombre));
+}
+
+async function getTiposPerdidaCatalogo() {
+  return (await getAll('tiposPerdida')).sort((a, b) => (a.orden ?? 99) - (b.orden ?? 99) || a.nombre.localeCompare(b.nombre));
+}
+
+async function openLanzamientosYPerdidas(partido, jugador, equipoId, esPortero) {
+  const dialog = document.getElementById('dialog-lanzamientos-perdidas');
+  document.getElementById('dialog-lp-title').textContent = `${jugador.nombre} ${jugador.apellido}`;
+
+  const [tiposLanzamiento, tiposPerdida, perdidasPartido] = await Promise.all([
+    getLanzamientosCatalogo(),
+    getTiposPerdidaCatalogo(),
+    getAllByIndex('perdidas', 'partidoId', partido.id),
+  ]);
+  const perdidasByTipo = new Map(perdidasPartido.filter((p) => p.jugadorId === jugador.id).map((p) => [p.tipoPerdidaId, p]));
+
+  const colLanz = document.getElementById('dialog-lp-lanzamientos');
+  colLanz.innerHTML = tiposLanzamiento.length
+    ? tiposLanzamiento.map((t) => `<button type="button" class="btn lp-lanz-btn" data-lanz-id="${t.id}">${escapeHtml(t.nombre)}</button>`).join('')
+    : '<div class="empty-state">No hay tipos de lanzamiento.</div>';
+
+  const colPerd = document.getElementById('dialog-lp-perdidas');
+  colPerd.innerHTML = tiposPerdida.length
+    ? tiposPerdida.map((t) => {
+        const cantidad = perdidasByTipo.get(t.id)?.cantidad || 0;
+        return `
+          <div class="row lp-perdida-row" data-tipo-id="${t.id}">
+            <div class="row-main"><div class="row-title">${escapeHtml(t.nombre)}</div></div>
+            <span class="stat-counter" data-field="cantidad">
+              <button type="button" data-delta="-1" aria-label="Restar">−</button>
+              <span class="value tabular">${cantidad}</span>
+              <button type="button" data-delta="1" aria-label="Sumar">+</button>
+            </span>
+          </div>`;
+      }).join('')
+    : '<div class="empty-state">No hay tipos de pérdida.</div>';
+
+  colLanz.querySelectorAll('[data-lanz-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tipo = tiposLanzamiento.find((t) => t.id === btn.dataset.lanzId);
+      dialog.close();
+      openTiroDialog(partido, jugador, equipoId, tipo, esPortero);
+    });
   });
+
+  colPerd.querySelectorAll('.lp-perdida-row').forEach((rowEl) => {
+    const tipoId = rowEl.dataset.tipoId;
+    const valueEl = rowEl.querySelector('.value');
+    rowEl.querySelectorAll('button[data-delta]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const delta = Number(btn.dataset.delta);
+        const prev = Number(valueEl.textContent);
+        const next = Math.max(0, prev + delta);
+        if (next === prev) return;
+        valueEl.textContent = next;
+        try {
+          await adjustPerdida(partido.id, jugador.id, equipoId, tipoId, delta);
+        } catch (err) {
+          valueEl.textContent = prev;
+          console.error('Error guardando:', err);
+          const detalle = err && (err.code ? `${err.code}: ${err.message || ''}` : (err.message || String(err)));
+          showToast(`No se pudo guardar: ${detalle}`);
+        }
+      });
+    });
+  });
+
+  const cerrarBtn = document.getElementById('dialog-lp-cerrar');
+  function handleCerrar() { dialog.close(); }
+  function handleClose() {
+    cerrarBtn.removeEventListener('click', handleCerrar);
+    dialog.removeEventListener('close', handleClose);
+    render();
+  }
+  cerrarBtn.addEventListener('click', handleCerrar);
+  dialog.addEventListener('close', handleClose);
+  dialog.showModal();
 }
 
 async function openTiroDialog(partido, jugador, equipoId, tipo, esPortero) {
@@ -1016,7 +1339,24 @@ async function openTiroDialog(partido, jugador, equipoId, tipo, esPortero) {
   dialog.showModal();
 }
 
-// ---------- tablas de lanzamientos (solo lectura) ----------
+// ---------- pérdidas (solo equipo con estadísticas detalladas) ----------
+
+function perdidaId(partidoId, jugadorId, tipoPerdidaId) {
+  return `perd_${partidoId}_${jugadorId}_${tipoPerdidaId}`;
+}
+
+function defaultPerdida(partidoId, jugadorId, equipoId, tipoPerdidaId) {
+  return { id: perdidaId(partidoId, jugadorId, tipoPerdidaId), partidoId, jugadorId, equipoId, tipoPerdidaId, cantidad: 0, deleted: false };
+}
+
+async function adjustPerdida(partidoId, jugadorId, equipoId, tipoPerdidaId, delta) {
+  const existing = await getById('perdidas', perdidaId(partidoId, jugadorId, tipoPerdidaId));
+  const perdida = existing || defaultPerdida(partidoId, jugadorId, equipoId, tipoPerdidaId);
+  perdida.cantidad = Math.max(0, (perdida.cantidad || 0) + delta);
+  await put('perdidas', touch(perdida));
+}
+
+// ---------- tablas de lanzamientos y pérdidas (solo lectura) ----------
 
 function efeFromGol(gol, total) {
   if (!gol) return 0;
@@ -1060,10 +1400,26 @@ function buildLanzamientosTableHtml(rows, totalGolesEquipo, variante) {
   </table></div>`;
 }
 
-function openTablaDialog(title, rows, totalGolesEquipo, variante) {
+function buildPerdidasTableHtml(rows, variante) {
+  let totalCantidad = 0;
+  const body = rows.map((r) => {
+    totalCantidad += r.cantidad || 0;
+    return `<tr><td>${escapeHtml(r.nombre)}</td><td class="num">${r.cantidad || 0}</td></tr>`;
+  }).join('');
+  const varianteClass = variante ? ` tabla-lanzamientos--${variante}` : '';
+  return `<div class="table-scroll" style="margin-top:16px;"><table class="tabular tabla-lanzamientos${varianteClass}">
+    <thead><tr><th>Pérdida</th><th class="num">Cantidad</th></tr></thead>
+    <tbody>${body}
+      <tr class="fila-totales"><td><strong>Totales</strong></td><td class="num">${totalCantidad}</td></tr>
+    </tbody>
+  </table></div>`;
+}
+
+function openTablaDialog(title, lanzamientosRows, totalGolesEquipo, variante, perdidasRows) {
   const dialog = document.getElementById('dialog-tabla');
   document.getElementById('dialog-tabla-title').textContent = title;
-  document.getElementById('dialog-tabla-content').innerHTML = buildLanzamientosTableHtml(rows, totalGolesEquipo, variante);
+  document.getElementById('dialog-tabla-content').innerHTML =
+    buildLanzamientosTableHtml(lanzamientosRows, totalGolesEquipo, variante) + buildPerdidasTableHtml(perdidasRows, variante);
   const cerrarBtn = document.getElementById('dialog-tabla-cerrar');
   function handleCerrar() { dialog.close(); }
   function handleClose() {
@@ -1075,31 +1431,36 @@ function openTablaDialog(title, rows, totalGolesEquipo, variante) {
   dialog.showModal();
 }
 
-async function getLanzamientosCatalogo() {
-  return (await getAll('lanzamientos')).sort((a, b) => (a.orden ?? 99) - (b.orden ?? 99) || a.nombre.localeCompare(b.nombre));
-}
-
 async function showTablaJugador(partido, jugador, equipoId) {
-  const [tipos, tirosEquipo] = await Promise.all([
+  const [tiposLanzamiento, tirosEquipo, tiposPerdida, perdidasEquipo] = await Promise.all([
     getLanzamientosCatalogo(),
     getAllByIndex('tiros', 'partidoId', partido.id),
+    getTiposPerdidaCatalogo(),
+    getAllByIndex('perdidas', 'partidoId', partido.id),
   ]);
   const tirosJugador = tirosEquipo.filter((t) => t.jugadorId === jugador.id);
   const tirosByTipo = new Map(tirosJugador.map((t) => [t.lanzamientoId, t]));
-  const rows = tipos.map((tipo) => {
+  const lanzamientosRows = tiposLanzamiento.map((tipo) => {
     const t = tirosByTipo.get(tipo.id);
     return { nombre: tipo.nombre, gol: t?.gol || 0, parado: t?.parado || 0, fuera: t?.fuera || 0 };
   });
   const totalGolesEquipo = tirosEquipo
     .filter((t) => t.equipoId === equipoId)
     .reduce((sum, t) => sum + (t.gol || 0), 0);
-  openTablaDialog(`${jugador.nombre} ${jugador.apellido}`, rows, totalGolesEquipo);
+
+  const perdidasJugador = perdidasEquipo.filter((p) => p.jugadorId === jugador.id);
+  const perdidasByTipo = new Map(perdidasJugador.map((p) => [p.tipoPerdidaId, p]));
+  const perdidasRows = tiposPerdida.map((tipo) => ({ nombre: tipo.nombre, cantidad: perdidasByTipo.get(tipo.id)?.cantidad || 0 }));
+
+  openTablaDialog(`${jugador.nombre} ${jugador.apellido}`, lanzamientosRows, totalGolesEquipo, undefined, perdidasRows);
 }
 
 async function showTablaEquipo(partido, equipoId, equipoNombre) {
-  const [tipos, tiros] = await Promise.all([
+  const [tiposLanzamiento, tiros, tiposPerdida, perdidas] = await Promise.all([
     getLanzamientosCatalogo(),
     getAllByIndex('tiros', 'partidoId', partido.id),
+    getTiposPerdidaCatalogo(),
+    getAllByIndex('perdidas', 'partidoId', partido.id),
   ]);
   const tirosEquipo = tiros.filter((t) => t.equipoId === equipoId);
   const byTipo = new Map();
@@ -1110,24 +1471,30 @@ async function showTablaEquipo(partido, equipoId, equipoNombre) {
     acc.fuera += t.fuera || 0;
     byTipo.set(t.lanzamientoId, acc);
   }
-  const rows = tipos.map((tipo) => ({ nombre: tipo.nombre, ...(byTipo.get(tipo.id) || { gol: 0, parado: 0, fuera: 0 }) }));
-  const totalGolesEquipo = rows.reduce((sum, r) => sum + r.gol, 0);
-  openTablaDialog(`Lanzamientos del equipo — ${equipoNombre}`, rows, totalGolesEquipo, 'equipo');
+  const lanzamientosRows = tiposLanzamiento.map((tipo) => ({ nombre: tipo.nombre, ...(byTipo.get(tipo.id) || { gol: 0, parado: 0, fuera: 0 }) }));
+  const totalGolesEquipo = lanzamientosRows.reduce((sum, r) => sum + r.gol, 0);
+
+  const perdidasEquipo = perdidas.filter((p) => p.equipoId === equipoId);
+  const cantidadByTipo = new Map();
+  for (const p of perdidasEquipo) cantidadByTipo.set(p.tipoPerdidaId, (cantidadByTipo.get(p.tipoPerdidaId) || 0) + (p.cantidad || 0));
+  const perdidasRows = tiposPerdida.map((tipo) => ({ nombre: tipo.nombre, cantidad: cantidadByTipo.get(tipo.id) || 0 }));
+
+  openTablaDialog(`Lanzamientos del equipo — ${equipoNombre}`, lanzamientosRows, totalGolesEquipo, 'equipo', perdidasRows);
 }
 
 // ---------- reportes ----------
 
 async function renderReportes() {
   const view = document.getElementById('view-reportes');
-  const campeonatoId = state.campeonatoActivoId;
-  if (!campeonatoId) {
-    view.innerHTML = '<div class="hint">Selecciona un campeonato en la pestaña Campeonatos para ver sus reportes.</div>';
+  const torneoId = state.torneoActivoId;
+  if (!torneoId) {
+    view.innerHTML = '<div class="hint">Selecciona un torneo en la pestaña Torneos para ver sus reportes.</div>';
     return;
   }
   const [equipos, links, partidos, jugadores] = await Promise.all([
     getAll('equipos'),
-    getAllByIndex('campeonatoEquipos', 'campeonatoId', campeonatoId),
-    getAllByIndex('partidos', 'campeonatoId', campeonatoId),
+    getAllByIndex('torneoEquipos', 'torneoId', torneoId),
+    getAllByIndex('partidos', 'torneoId', torneoId),
     getAll('jugadores'),
   ]);
   const equiposMap = new Map(equipos.map((e) => [e.id, e]));
@@ -1318,16 +1685,19 @@ async function renderSync() {
 // ---------- shell / router ----------
 
 async function updateTopbar() {
-  const indicator = document.getElementById('campeonato-activo-indicator');
-  if (!state.campeonatoActivoId) { indicator.textContent = 'Sin campeonato seleccionado'; return; }
-  const c = await getById('campeonatos', state.campeonatoActivoId);
-  indicator.innerHTML = c ? `Campeonato activo: <strong>${escapeHtml(c.nombre)}</strong>` : 'Sin campeonato seleccionado';
+  const indicator = document.getElementById('torneo-activo-indicator');
+  if (!state.torneoActivoId) { indicator.textContent = 'Sin torneo seleccionado'; return; }
+  const t = await getById('torneos', state.torneoActivoId);
+  indicator.innerHTML = t ? `Torneo activo: <strong>${escapeHtml(t.nombre)}</strong>` : 'Sin torneo seleccionado';
 }
 
 function fabTitleFor(tab) {
-  if (tab === 'equipos' && state.plantillaEquipoId) return 'Agregar jugador a la plantilla';
+  if (tab === 'equipos' && state.convocatoriaEquipoId) return 'Agregar jugador a la convocatoria';
   if (tab === 'partidos') return 'Nuevo partido';
   if (tab === 'lanzamientos') return 'Nuevo tipo de lanzamiento';
+  if (tab === 'perdidas') return 'Nuevo tipo de pérdida';
+  if (tab === 'paises') return 'Nuevo país';
+  if (tab === 'catalogos') return 'Nuevo elemento';
   return 'Agregar';
 }
 
@@ -1341,10 +1711,13 @@ async function render() {
 
   await updateTopbar();
 
-  if (activeTab === 'campeonatos') await renderCampeonatos();
+  if (activeTab === 'torneos') await renderTorneos();
   else if (activeTab === 'equipos') await renderEquipos();
   else if (activeTab === 'jugadores') await renderJugadores();
+  else if (activeTab === 'paises') await renderPaises();
   else if (activeTab === 'lanzamientos') await renderLanzamientos();
+  else if (activeTab === 'perdidas') await renderPerdidas();
+  else if (activeTab === 'catalogos') await renderCatalogos();
   else if (activeTab === 'partidos') await renderPartidos();
   else if (activeTab === 'reportes') await renderReportes();
   else if (activeTab === 'sync') await renderSync();
@@ -1355,17 +1728,20 @@ document.getElementById('tabs').addEventListener('click', (e) => {
   if (!btn) return;
   activeTab = btn.dataset.tab;
   state.partidoDetailId = null;
-  state.plantillaEquipoId = null;
+  state.convocatoriaEquipoId = null;
   render();
 });
 
 document.getElementById('fab').addEventListener('click', () => {
-  if (activeTab === 'campeonatos') openCampeonatoForm();
+  if (activeTab === 'torneos') openTorneoForm();
   else if (activeTab === 'equipos') {
-    if (state.plantillaEquipoId) openAddJugadorToPlantilla(state.plantillaEquipoId);
+    if (state.convocatoriaEquipoId) openAddJugadorToConvocatoria(state.convocatoriaEquipoId);
     else openEquipoForm();
   } else if (activeTab === 'jugadores') openJugadorForm();
+  else if (activeTab === 'paises') openSimpleCatalogForm('paises', null, false, 'pais_');
   else if (activeTab === 'lanzamientos') openLanzamientoForm();
+  else if (activeTab === 'perdidas') openSimpleCatalogForm('tiposPerdida', null, true, 'tperd_');
+  else if (activeTab === 'catalogos') openSimpleCatalogForm(state.catalogoSubTab, null, false, 'cat_');
   else if (activeTab === 'partidos' && !state.partidoDetailId) openPartidoForm();
 });
 

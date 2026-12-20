@@ -12,15 +12,26 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
 
 export const STORE_NAMES = [
-  'campeonatos',
+  'paises',
+  'tiposTorneo',
+  'categoriasTorneo',
   'equipos',
-  'campeonatoEquipos',
   'jugadores',
-  'plantillas',
+  'torneos',
+  'torneoEquipos',
+  'convocatorias',
   'partidos',
+  'partidoJugadores',
   'estadisticas',
   'lanzamientos',
   'tiros',
+  'tiposPerdida',
+  'perdidas',
+  // Colecciones anteriores al rediseño (selecciones nacionales); se dejan
+  // de usar pero no se borran, quedan como respaldo de la migración.
+  'campeonatos',
+  'campeonatoEquipos',
+  'plantillas',
 ];
 
 export const firebaseApp = initializeApp(firebaseConfig);
