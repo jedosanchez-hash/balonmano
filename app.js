@@ -692,7 +692,7 @@ function openConvocatoriaForm(torneoEquipoId, existing, jugadorId) {
 async function renderJugadores() {
   const view = document.getElementById('view-jugadores');
   const [jugadores, paises] = await Promise.all([getAll('jugadores'), getAll('paises')]);
-  jugadores.sort((a, b) => a.apellido.localeCompare(b.apellido));
+  jugadores.sort((a, b) => a.nombre.localeCompare(b.nombre));
   const paisesMap = new Map(paises.map((p) => [p.id, p]));
   if (!jugadores.length) {
     view.innerHTML = '<div class="empty-state">Todavía no hay jugadores. Usa el botón + para crear el primero.</div>';
