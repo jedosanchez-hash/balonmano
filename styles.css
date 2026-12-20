@@ -18,6 +18,20 @@
   --color-warning: #a66a00;
   --color-warning-bg: #fdf0da;
   color-scheme: light;
+
+  /* Paleta de gráficos (barras/pastel en las tablas de estadísticas):
+     categórica en orden fijo, validada para claro/oscuro. */
+  --chart-series-1: #257de0;
+  --chart-cat-1: #257de0;
+  --chart-cat-2: #f47230;
+  --chart-cat-3: #00b894;
+  --chart-cat-4: #f2a600;
+  --chart-cat-5: #ee7fac;
+  --chart-cat-6: #008a17;
+  --chart-cat-7: #6a4ce2;
+  --chart-cat-8: #ec4647;
+  --chart-cat-otros: #9c9c9c;
+  --chart-grid: #e7e7e7;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -37,6 +51,18 @@
     --color-warning: #e3a338;
     --color-warning-bg: #3a2c12;
     color-scheme: dark;
+
+    --chart-series-1: #338ced;
+    --chart-cat-1: #338ced;
+    --chart-cat-2: #e76624;
+    --chart-cat-3: #00a888;
+    --chart-cat-4: #d28e05;
+    --chart-cat-5: #e24d8b;
+    --chart-cat-6: #0aac23;
+    --chart-cat-7: #9887ef;
+    --chart-cat-8: #eb6263;
+    --chart-cat-otros: #9c9c9c;
+    --chart-grid: #303030;
   }
 }
 
@@ -56,6 +82,18 @@
   --color-warning: #e3a338;
   --color-warning-bg: #3a2c12;
   color-scheme: dark;
+
+  --chart-series-1: #338ced;
+  --chart-cat-1: #338ced;
+  --chart-cat-2: #e76624;
+  --chart-cat-3: #00a888;
+  --chart-cat-4: #d28e05;
+  --chart-cat-5: #e24d8b;
+  --chart-cat-6: #0aac23;
+  --chart-cat-7: #9887ef;
+  --chart-cat-8: #eb6263;
+  --chart-cat-otros: #9c9c9c;
+  --chart-grid: #303030;
 }
 
 * { box-sizing: border-box; }
@@ -523,6 +561,39 @@ table.tabla-lanzamientos--equipo tbody tr.fila-totales td {
   background: #1565c0;
   color: #ffffff;
 }
+
+/* Gráficos (barras/pastel) dentro del diálogo de tablas de estadísticas. */
+.chart-section-title {
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin: 0 0 8px;
+}
+.chart-svg { display: block; }
+.chart-baseline { stroke: var(--chart-grid); stroke-width: 1; }
+.chart-axis-label { fill: var(--color-text-muted); font-size: 11px; }
+.chart-value-label { fill: var(--color-text); font-size: 12px; font-weight: 600; }
+.chart-bar-fill { fill: var(--chart-series-1); }
+.chart-bar-group:hover .chart-bar-fill { filter: brightness(1.12); }
+
+.chart-pie-wrap { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.chart-pie-slice:hover { filter: brightness(1.1); }
+.chart-cat-1 { fill: var(--chart-cat-1); }
+.chart-cat-2 { fill: var(--chart-cat-2); }
+.chart-cat-3 { fill: var(--chart-cat-3); }
+.chart-cat-4 { fill: var(--chart-cat-4); }
+.chart-cat-5 { fill: var(--chart-cat-5); }
+.chart-cat-6 { fill: var(--chart-cat-6); }
+.chart-cat-7 { fill: var(--chart-cat-7); }
+.chart-cat-8 { fill: var(--chart-cat-8); }
+.chart-cat-otros { fill: var(--chart-cat-otros); }
+
+.chart-legend { display: flex; flex-direction: column; gap: 6px; font-size: 0.82rem; }
+.chart-legend-item { display: flex; align-items: center; gap: 6px; color: var(--color-text); }
+.chart-legend-swatch { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; display: inline-block; }
+.chart-legend-value { color: var(--color-text-muted); margin-left: 4px; }
 
 .empty-state {
   text-align: center;

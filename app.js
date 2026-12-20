@@ -30,6 +30,7 @@ const state = {
   convocatoriaEquipoId: null, // id de torneoEquipos cuya convocatoria se está viendo
   convocatoriaEquipoNombre: '',
   catalogoSubTab: 'tiposTorneo',
+  tablaViewMode: 'tabla',
 };
 
 let activeTab = 'torneos';
@@ -1379,11 +1380,116 @@ function buildPerdidasTableHtml(rows, variante) {
   </table></div>`;
 }
 
+// Barras horizontales rankeadas (una sola serie/hue): la forma recomendada
+// para "parte de un todo" con más de un puñado de categorías — ver gol (o
+// cantidad de pérdida) por tipo, de mayor a menor.
+function buildBarChartSvg(rows, valueKey) {
+  const data = rows
+    .map((r) => ({ nombre: r.nombre, value: r[valueKey] || 0 }))
+    .sort((a, b) => b.value - a.value);
+  const total = data.reduce((sum, d) => sum + d.value, 0);
+  if (!total) return '<div class="empty-state">No hay datos para graficar.</div>';
+  const maxValue = Math.max(...data.map((d) => d.value), 1);
+  const rowH = 32;
+  const barH = 24;
+  const labelW = 120;
+  const chartW = 300;
+  const width = labelW + chartW + 50;
+  const height = data.length * rowH + 8;
+  const bars = data.map((d, i) => {
+    const y = i * rowH + (rowH - barH) / 2;
+    const barW = Math.max(2, (d.value / maxValue) * chartW);
+    const pct = Math.round((d.value / total) * 100);
+    return `
+      <g class="chart-bar-group">
+        <title>${escapeHtml(d.nombre)}: ${d.value} (${pct}%)</title>
+        <text x="${labelW - 8}" y="${y + barH / 2}" dy="0.35em" text-anchor="end" class="chart-axis-label">${escapeHtml(d.nombre)}</text>
+        <rect x="${labelW}" y="${y}" width="${barW}" height="${barH}" rx="4" class="chart-bar-fill" />
+        <text x="${labelW + barW + 6}" y="${y + barH / 2}" dy="0.35em" class="chart-value-label">${d.value}</text>
+      </g>`;
+  }).join('');
+  return `<div class="table-scroll"><svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" class="chart-svg" role="img" aria-label="Gráfico de barras">
+    <line x1="${labelW}" y1="0" x2="${labelW}" y2="${height}" class="chart-baseline" />
+    ${bars}
+  </svg></div>`;
+}
+
+// Pastel: paleta categórica en orden fijo (hasta 8 cupos); el resto se
+// pliega en "Otros" para no reciclar/generar un noveno color.
+function buildPieChartSvg(rows, valueKey) {
+  let data = rows.map((r) => ({ nombre: r.nombre, value: r[valueKey] || 0 })).filter((d) => d.value > 0);
+  const total = data.reduce((sum, d) => sum + d.value, 0);
+  if (!total) return '<div class="empty-state">No hay datos para graficar.</div>';
+  const MAX_SLICES = 8;
+  if (data.length > MAX_SLICES) {
+    data.sort((a, b) => b.value - a.value);
+    const kept = data.slice(0, MAX_SLICES - 1);
+    const restValue = data.slice(MAX_SLICES - 1).reduce((sum, d) => sum + d.value, 0);
+    data = [...kept, { nombre: 'Otros', value: restValue, esOtros: true }];
+  }
+  const size = 220;
+  const r = size / 2 - 4;
+  const cx = size / 2;
+  const cy = size / 2;
+  let angle = -Math.PI / 2;
+  const slices = data.map((d, i) => {
+    const frac = d.value / total;
+    const start = angle;
+    const end = angle + frac * Math.PI * 2;
+    angle = end;
+    const x1 = cx + r * Math.cos(start);
+    const y1 = cy + r * Math.sin(start);
+    const x2 = cx + r * Math.cos(end);
+    const y2 = cy + r * Math.sin(end);
+    const largeArc = (end - start) > Math.PI ? 1 : 0;
+    const path = frac >= 0.999
+      ? `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx - 0.01} ${cy - r} Z`
+      : `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+    const pct = Math.round(frac * 100);
+    const colorClass = d.esOtros ? 'chart-cat-otros' : `chart-cat-${i + 1}`;
+    return `<path d="${path}" class="chart-pie-slice ${colorClass}" stroke="var(--color-surface)" stroke-width="2"><title>${escapeHtml(d.nombre)}: ${d.value} (${pct}%)</title></path>`;
+  }).join('');
+  const legend = data.map((d, i) => {
+    const pct = Math.round((d.value / total) * 100);
+    const colorClass = d.esOtros ? 'chart-cat-otros' : `chart-cat-${i + 1}`;
+    return `<div class="chart-legend-item"><span class="chart-legend-swatch ${colorClass}"></span>${escapeHtml(d.nombre)} <span class="chart-legend-value">${d.value} (${pct}%)</span></div>`;
+  }).join('');
+  return `<div class="chart-pie-wrap">
+    <svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="Gráfico de pastel">${slices}</svg>
+    <div class="chart-legend">${legend}</div>
+  </div>`;
+}
+
 function openTablaDialog(title, lanzamientosRows, totalGolesEquipo, variante, perdidasRows) {
   const dialog = document.getElementById('dialog-tabla');
   document.getElementById('dialog-tabla-title').textContent = title;
-  document.getElementById('dialog-tabla-content').innerHTML =
-    buildLanzamientosTableHtml(lanzamientosRows, totalGolesEquipo, variante) + buildPerdidasTableHtml(perdidasRows, variante);
+  const contentEl = document.getElementById('dialog-tabla-content');
+
+  function renderBody() {
+    const mode = state.tablaViewMode;
+    let bodyHtml;
+    if (mode === 'barras') {
+      bodyHtml = `<h4 class="chart-section-title">Lanzamientos (goles por zona)</h4>${buildBarChartSvg(lanzamientosRows, 'gol')}
+        <h4 class="chart-section-title" style="margin-top:20px;">Pérdidas</h4>${buildBarChartSvg(perdidasRows, 'cantidad')}`;
+    } else if (mode === 'pastel') {
+      bodyHtml = `<h4 class="chart-section-title">Lanzamientos (goles por zona)</h4>${buildPieChartSvg(lanzamientosRows, 'gol')}
+        <h4 class="chart-section-title" style="margin-top:20px;">Pérdidas</h4>${buildPieChartSvg(perdidasRows, 'cantidad')}`;
+    } else {
+      bodyHtml = buildLanzamientosTableHtml(lanzamientosRows, totalGolesEquipo, variante) + buildPerdidasTableHtml(perdidasRows, variante);
+    }
+    contentEl.innerHTML = `
+      <div class="subtabs" style="margin-bottom:14px;">
+        <button type="button" class="btn subtab ${mode === 'tabla' ? 'active' : ''}" data-view-mode="tabla">Tabla</button>
+        <button type="button" class="btn subtab ${mode === 'barras' ? 'active' : ''}" data-view-mode="barras">Barras</button>
+        <button type="button" class="btn subtab ${mode === 'pastel' ? 'active' : ''}" data-view-mode="pastel">Pastel</button>
+      </div>
+      ${bodyHtml}`;
+    contentEl.querySelectorAll('[data-view-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => { state.tablaViewMode = btn.dataset.viewMode; renderBody(); });
+    });
+  }
+  renderBody();
+
   const cerrarBtn = document.getElementById('dialog-tabla-cerrar');
   function handleCerrar() { dialog.close(); }
   function handleClose() {
