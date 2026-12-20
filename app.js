@@ -1209,6 +1209,7 @@ async function openLanzamientosYPerdidas(partido, jugador, equipoId, esPortero) 
         valueEl.textContent = next;
         try {
           await adjustPerdida(partido.id, jugador.id, equipoId, tipoId, delta);
+          dialog.close();
         } catch (err) {
           valueEl.textContent = prev;
           console.error('Error guardando:', err);
